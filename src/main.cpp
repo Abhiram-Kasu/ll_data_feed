@@ -30,6 +30,11 @@ std::vector<std::unique_ptr<reader<ReaderState::Reading>>> readers;
 std::vector<std::unique_ptr<consumer<std::chrono::nanoseconds>>> consumers;
 
 void handle_sigint(int) {
+  static std::atomic<bool> shutting_down{false};
+  if (shutting_down.exchange(true, std::memory_order_acq_rel)) {
+    return;
+  }
+
   if (global_pub) {
     std::println("\nInterrupt received. Stopping publisher...");
     global_pub->stop();
