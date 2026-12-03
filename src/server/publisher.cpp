@@ -44,7 +44,9 @@ auto publisher::start() -> void {
 
         } else {
           total_failed++;
-          std::println(stderr, "Failed to send: {}", res.error().message());
+          if (total_failed == 1) {
+            std::println(stderr, "Failed to send: {}", res.error().message());
+          }
         }
       }
 
