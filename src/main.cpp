@@ -165,6 +165,12 @@ auto main(int argc, char **argv) -> int {
 
   auto &sender_socket = sender_socket_expected.value();
 
+  if (auto res = sender_socket.set_multicast_loopback(); not res) {
+    std::println(stderr, "failed to set multicast loopback for sender socket: {}",
+                 res.error().message());
+    return 1;
+  }
+
   sockaddr_in dest_addr{};
   dest_addr.sin_family = AF_INET;
   dest_addr.sin_port = htons(port);
