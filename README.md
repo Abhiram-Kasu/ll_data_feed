@@ -2,6 +2,8 @@
 
 Low-latency C++23 multicast market data feed demo with a publisher, UDP reader, and lock-free queue consumer pipeline.
 
+[Explore the reader, queue, and consumer code](https://syrup.abhiram-kasu.workers.dev/r/ll_data_feed).
+
 ## What it does
 
 - Publishes `MarketUpdate` messages over UDP multicast
