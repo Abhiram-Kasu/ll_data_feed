@@ -104,6 +104,17 @@ public:
     return {};
   }
   template <SocketType T = Type>
+    requires Sender<T>
+  auto set_multicast_loopback() noexcept
+      -> std::expected<void, std::error_code> {
+    const in_addr addr{.s_addr = htonl(INADDR_LOOPBACK)};
+    if (setsockopt(m_fd, IPPROTO_IP, IP_MULTICAST_IF, &addr, sizeof(addr)) <
+        0) {
+      return std::unexpected{std::error_code(errno, std::system_category())};
+    }
+    return {};
+  }
+  template <SocketType T = Type>
     requires Receiver<T>
   auto bind(uint16_t port) noexcept -> std::expected<void, std::error_code> {
     sockaddr_in address{.sin_family = AF_INET,
@@ -135,7 +146,7 @@ public:
   {
     const auto mreq =
         ip_mreq{.imr_multiaddr = {.s_addr = inet_addr(multicast_ip.data())},
-                .imr_interface = {.s_addr = htonl(INADDR_ANY)}};
+                .imr_interface = {.s_addr = htonl(INADDR_LOOPBACK)}};
 
     // set ip level options
     if (setsockopt(m_fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq)) <
