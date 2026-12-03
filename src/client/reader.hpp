@@ -69,6 +69,10 @@ public:
 
     std::println("Listening for packets");
 
+    if (auto res = socket.set_nonblocking(); not res) {
+      return std::unexpected(res.error());
+    }
+
     // implement kqueue here
     auto kq = kqueue();
     if (kq == -1) {
@@ -78,8 +82,8 @@ public:
     // first we need to register the socket with kqueue to listen for read
     // events
     struct kevent event[2];
-    EV_SET(&event[0], socket.native_handle(), EVFILT_READ, EV_ADD | EV_ENABLE,
-           0, 0, nullptr);
+    EV_SET(&event[0], socket.native_handle(), EVFILT_READ,
+           EV_ADD | EV_ENABLE | EV_CLEAR, 0, 0, nullptr);
 
     EV_SET(&event[1], WAKEUP_EVENT_ID, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0,
            nullptr);
@@ -130,32 +134,44 @@ public:
                 std::println("Received close request from kq");
                 continue;
               } else if (event.ident == socket.native_handle()) {
-                auto sender_addr = sockaddr_in{};
-                auto sender_len = socklen_t(sizeof(sender_addr));
+                for (;;) {
+                  auto sender_addr = sockaddr_in{};
+                  auto sender_len = socklen_t(sizeof(sender_addr));
 
-                auto bytes_read = recvfrom(
-                    socket.native_handle(), buffer, sizeof(MarketUpdate), 0,
-                    reinterpret_cast<sockaddr *>(&sender_addr), &sender_len);
+                  auto bytes_read = recvfrom(
+                      socket.native_handle(), buffer, sizeof(MarketUpdate), 0,
+                      reinterpret_cast<sockaddr *>(&sender_addr), &sender_len);
 
-                if (bytes_read > 0) {
-                  const auto address = inet_ntoa(sender_addr.sin_addr);
-                  const auto port = ntohs(sender_addr.sin_port);
-                  // reinterpret as marketupdate
-                  auto *market_update =
-                      reinterpret_cast<MarketUpdate *>(&buffer);
+                  if (bytes_read > 0) {
+                    const auto address = inet_ntoa(sender_addr.sin_addr);
+                    const auto port = ntohs(sender_addr.sin_port);
+                    // reinterpret as marketupdate
+                    auto *market_update =
+                        reinterpret_cast<MarketUpdate *>(&buffer);
 
-                  if (market_update->seq != last_counter_seen + 1) {
-                    diagnostics_copy->num_dropped.fetch_add(
+                    if (market_update->seq != last_counter_seen + 1) {
+                      diagnostics_copy->num_dropped.fetch_add(
+                          1, std::memory_order_relaxed);
+                    }
+                    last_counter_seen = market_update->seq;
+
+                    if (not write_queue_copy.push(std::move(*market_update))) {
+                      diagnostics_copy->num_dropped.fetch_add(
+                          1, std::memory_order_relaxed);
+                    }
+                    diagnostics_copy->num_received.fetch_add(
                         1, std::memory_order_relaxed);
+
+                  } else {
+                    if (bytes_read < 0 && errno != EAGAIN &&
+                        errno != EWOULDBLOCK) {
+                      if (errno == EINTR) {
+                        continue;
+                      }
+                      std::println(stderr, "Failed to read");
+                    }
+                    break;
                   }
-                  last_counter_seen = market_update->seq;
-
-                  write_queue_copy.push(std::move(*market_update));
-                  diagnostics_copy->num_received.fetch_add(
-                      1, std::memory_order_relaxed);
-
-                } else if (bytes_read < 0) {
-                  std::println(stderr, "Failed to read");
                 }
               }
             }

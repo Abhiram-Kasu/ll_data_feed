@@ -117,6 +117,22 @@ auto main(int argc, char **argv) -> int {
     }
   }
 
+  // An exclusive receiver must precede the sender in XNU's socket scan.
+  auto sender_socket_expected = udp_socket<SocketType::Sender>::try_create();
+  if (not sender_socket_expected.has_value()) {
+    std::println(stderr, "Failed to create sender socket: {}",
+                 sender_socket_expected.error().message());
+    return 1;
+  }
+
+  auto &sender_socket = sender_socket_expected.value();
+
+  if (auto res = sender_socket.set_multicast_loopback(); not res) {
+    std::println(stderr, "failed to set multicast loopback for sender socket: {}",
+                 res.error().message());
+    return 1;
+  }
+
   for (int i = 0; i < num_listeners; ++i) {
     auto receiver_socket_expected =
         udp_socket<SocketType::Receiever>::try_create();
@@ -127,11 +143,13 @@ auto main(int argc, char **argv) -> int {
       return 1;
     }
 
-    if (auto res = receiver_socket_expected->set_socket_reuse(); not res) {
-      std::println(stderr, "failed to set socket_reuse for socket {}: {}", i,
-                   res.error().message());
-      return 1;
-    };
+    if constexpr (num_listeners > 1) {
+      if (auto res = receiver_socket_expected->set_socket_reuse(); not res) {
+        std::println(stderr, "failed to set socket_reuse for socket {}: {}", i,
+                     res.error().message());
+        return 1;
+      };
+    }
 
     auto queue = lf_queue<MarketUpdate, Permissions::Shared>(LF_QUEUE_SIZE);
 
@@ -159,21 +177,6 @@ auto main(int argc, char **argv) -> int {
   }
 
   std::println("{} Readers started on port {}.", num_listeners, port);
-
-  auto sender_socket_expected = udp_socket<SocketType::Sender>::try_create();
-  if (not sender_socket_expected.has_value()) {
-    std::println(stderr, "Failed to create sender socket: {}",
-                 sender_socket_expected.error().message());
-    return 1;
-  }
-
-  auto &sender_socket = sender_socket_expected.value();
-
-  if (auto res = sender_socket.set_multicast_loopback(); not res) {
-    std::println(stderr, "failed to set multicast loopback for sender socket: {}",
-                 res.error().message());
-    return 1;
-  }
 
   sockaddr_in dest_addr{};
   dest_addr.sin_family = AF_INET;
