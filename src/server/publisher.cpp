@@ -5,7 +5,8 @@
 #include <cstdlib>
 #include <print>
 
-auto publisher::start() -> void {
+auto publisher::start(const volatile std::sig_atomic_t &interrupt_requested)
+    -> void {
 
   // (1 second in nanoseconds * m_burst_size) / rate
   static const uint64_t burst_interval_ns =
@@ -19,7 +20,8 @@ auto publisher::start() -> void {
   std::println("Starting publisher: {} msgs/sec in bursts of {}",
                m_num_msg_per_second, m_burst_size);
 
-  while (not m_stop_token.load(std::memory_order_acquire)) {
+  while (not interrupt_requested &&
+         not m_stop_token.load(std::memory_order_acquire)) {
     auto now = std::chrono::steady_clock::now();
 
     // Check if its burst time

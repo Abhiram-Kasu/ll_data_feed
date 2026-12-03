@@ -29,20 +29,14 @@ std::vector<std::unique_ptr<reader<ReaderState::Reading>>> readers;
 
 std::vector<std::unique_ptr<consumer<std::chrono::nanoseconds>>> consumers;
 
-void handle_sigint(int) {
-  static std::atomic<bool> shutting_down{false};
-  if (shutting_down.exchange(true, std::memory_order_acq_rel)) {
-    return;
-  }
+volatile std::sig_atomic_t interrupt_requested = 0;
 
+void handle_sigint(int) { interrupt_requested = 1; }
+
+void shutdown() {
   if (global_pub) {
     std::println("\nInterrupt received. Stopping publisher...");
     global_pub->stop();
-  }
-
-  for (auto &consumer : consumers) {
-    consumer->stop_consuming();
-    consumer->report_bench();
   }
 
   if (!readers.empty()) {
@@ -53,8 +47,8 @@ void handle_sigint(int) {
     for (auto &r : readers) {
       if (r) {
         r->stop_reading();
-        total_packet_dropped.push_back(r->get_diag());
         r->join();
+        total_packet_dropped.push_back(r->get_diag());
       }
     }
 
@@ -64,6 +58,11 @@ void handle_sigint(int) {
                    i, total_packet_dropped[i].num_dropped,
                    total_packet_dropped[i].num_received);
     }
+  }
+
+  for (auto &consumer : consumers) {
+    consumer->stop_consuming();
+    consumer->report_bench();
   }
 }
 
@@ -191,7 +190,8 @@ auto main(int argc, char **argv) -> int {
   std::println("Starting publisher streaming to {}:{} at {} msgs/sec",
                multicast_ip, port, message_count);
 
-  global_pub->start();
+  global_pub->start(interrupt_requested);
+  shutdown();
 
   std::println("Application shut down gracefully.");
   return 0;

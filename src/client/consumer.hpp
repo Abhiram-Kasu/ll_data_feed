@@ -35,7 +35,7 @@ public:
          dropped = &m_dropped, last_seq = &m_last_seq]() mutable {
           auto market_update = MarketUpdate{};
 
-          while (not token.stop_requested()) {
+          while (not token.stop_requested() || (bench && queue.size() != 0)) {
             if (bench) {
               if (queue.pop(market_update)) {
                 // end-to-end: send stamp to pop time, includes queue dwell

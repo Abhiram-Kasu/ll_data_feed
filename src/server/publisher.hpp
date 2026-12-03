@@ -1,5 +1,6 @@
 #include "network/udp_socket.hpp"
 #include <atomic>
+#include <csignal>
 #include <memory>
 #include <netinet/in.h>
 #include <semaphore>
@@ -17,7 +18,7 @@ public:
       : m_sending_socket(std::move(socket)),
         m_num_msg_per_second(numMessagesPerSecond), m_destination_address(addr),
         m_burst_size(m_burst_size) {}
-  auto start() -> void;
+  auto start(const volatile std::sig_atomic_t &interrupt_requested) -> void;
   auto stop() -> void;
 
 private:
