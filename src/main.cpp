@@ -37,6 +37,7 @@ void handle_sigint(int) {
 
   for (auto &consumer : consumers) {
     consumer->stop_consuming();
+    consumer->report_bench();
   }
 
   if (!readers.empty()) {
@@ -64,16 +65,17 @@ void handle_sigint(int) {
 auto main(int argc, char **argv) -> int {
   std::signal(SIGINT, handle_sigint);
 
-  if (argc != 3) {
+  if (argc != 3 && argc != 4) {
     std::println(
         stderr,
         "Need to specify messages per second and burst size: ./ll_data_feed "
-        "-m<Messages Per Second> -b<Burst Size>");
+        "-m<Messages Per Second> -b<Burst Size> [--bench]");
     return EXIT_FAILURE;
   }
   auto args = std::span{argv, static_cast<size_t>(argc)}.subspan(1);
 
   uint64_t message_count = 0, burst_size = 0;
+  bool bench = false;
 
   for (size_t i = 0; i < args.size(); ++i) {
     std::string_view arg{args[i]};
@@ -106,6 +108,8 @@ auto main(int argc, char **argv) -> int {
         std::println(stderr, "Error: Invalid burst size '{}'", val);
         return EXIT_FAILURE;
       }
+    } else if (arg == "--bench") {
+      bench = true;
     }
   }
 
@@ -143,7 +147,7 @@ auto main(int argc, char **argv) -> int {
         std::move(reading_state.value())));
 
     auto consumer_ = std::make_unique<consumer<std::chrono::nanoseconds>>(
-        queue.to_reader(), std::chrono::nanoseconds(1));
+        queue.to_reader(), std::chrono::nanoseconds(1), bench);
 
     consumer_->start_consuming();
 
