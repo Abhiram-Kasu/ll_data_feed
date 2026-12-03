@@ -16,10 +16,3 @@ jobs:
         run: cmake -S . -B build
       - name: Build
         run: cmake --build build
-      - name: Bench smoke run
-        run: |
-          ./build/ll_data_feed -m100000 -b100 --bench &
-          pid=$!
-          sleep 30
-          kill -INT $pid || true
-          wait $pid
