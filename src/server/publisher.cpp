@@ -9,7 +9,7 @@ auto publisher::start(const volatile std::sig_atomic_t &interrupt_requested)
     -> void {
 
   // (1 second in nanoseconds * m_burst_size) / rate
-  static const uint64_t burst_interval_ns =
+  const uint64_t burst_interval_ns =
       (1'000'000'000ULL * m_burst_size) / m_num_msg_per_second;
 
   auto next_burst_time = std::chrono::steady_clock::now();
@@ -54,9 +54,10 @@ auto publisher::start(const volatile std::sig_atomic_t &interrupt_requested)
 
       next_burst_time += std::chrono::nanoseconds(burst_interval_ns);
 
-      // Allows producer to catch up
+      // Behind schedule: drop the missed bursts instead of re-firing
+      // immediately, so msgs/sec stays a cap
       if (next_burst_time < now) {
-        next_burst_time = now;
+        next_burst_time = now + std::chrono::nanoseconds(burst_interval_ns);
         std::println("Slowing Down");
       }
     } else {
