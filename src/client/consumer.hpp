@@ -20,7 +20,7 @@ template <DurationLike Duration> struct consumer {
 public:
   consumer(lf_queue_read queue, Duration &&delay_per_update,
            bool bench = false)
-      : m_queue(queue),
+      : m_queue(std::move(queue)),
         m_delay_per_update(std::forward<Duration>(delay_per_update)),
         m_bench(bench) {}
 
@@ -30,7 +30,8 @@ public:
     }
 
     m_consuming_thread = std::make_unique<std::jthread>(
-        [token = m_stop_source.get_token(), queue = m_queue, sum = &sum,
+        [token = m_stop_source.get_token(), queue = std::move(m_queue),
+         sum = &sum,
          delay = m_delay_per_update, bench = m_bench, hist = &m_histogram,
          dropped = &m_dropped, last_seq = &m_last_seq]() mutable {
           auto market_update = MarketUpdate{};

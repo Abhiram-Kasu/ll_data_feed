@@ -46,7 +46,7 @@ public:
 
   reader(lf_queue_write write_queue, udp_socket<SocketType::Receiever> socket)
     requires(T == ReaderState::Initialized)
-      : write_queue(write_queue), socket(std::move(socket))
+      : write_queue(std::move(write_queue)), socket(std::move(socket))
 
   {}
 
@@ -97,7 +97,7 @@ public:
     reading_thread = std::make_unique<std::jthread>(
         [socket = std::move(socket), kq, diagnostics_copy,
          write_queue_copy =
-             write_queue](const std::stop_token &stoken) mutable {
+             std::move(write_queue)](const std::stop_token &stoken) mutable {
           // setup callback for stopping
           std::stop_callback stop_cb(stoken, [kq]() {
             std::println("Sending Wakeup Event");
