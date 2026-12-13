@@ -153,9 +153,9 @@ auto main(int argc, char **argv) -> int {
 
     auto queue = lf_queue<MarketUpdate, Permissions::Shared>(LF_QUEUE_SIZE);
 
-    auto writer_queue = queue.to_writer();
+    auto [writer_queue, reader_queue] = std::move(queue).split();
     auto r = reader<ReaderState::Initialized>(
-        writer_queue, std::move(receiver_socket_expected.value()));
+        std::move(writer_queue), std::move(receiver_socket_expected.value()));
 
     auto reading_state = r.start_reading(port);
 
@@ -169,7 +169,7 @@ auto main(int argc, char **argv) -> int {
         std::move(reading_state.value())));
 
     auto consumer_ = std::make_unique<consumer<std::chrono::nanoseconds>>(
-        queue.to_reader(), std::chrono::nanoseconds(1), bench);
+        std::move(reader_queue), std::chrono::nanoseconds(1), bench);
 
     consumer_->start_consuming();
 

@@ -51,8 +51,10 @@ public:
   lf_queue(lf_queue &&other) noexcept = default;
   lf_queue &operator=(lf_queue &&other) noexcept = default;
 
-  lf_queue(const lf_queue &) = default;
-  lf_queue &operator=(const lf_queue &) = default;
+  // Move-only: copying a view would create a second producer or consumer
+  // racing on the non-atomic cached positions
+  lf_queue(const lf_queue &) = delete;
+  lf_queue &operator=(const lf_queue &) = delete;
 
   auto push(T &&item) -> bool
     requires(not IsReader<P>)
@@ -98,16 +100,14 @@ public:
     return true;
   }
 
-  auto to_reader() const noexcept
+  // One-shot: consumes the shared queue and hands out the single writer
+  // and single reader, so SPSC holds by construction
+  auto split() &&
     requires IsShared<P>
   {
-    return lf_queue<T, Permissions::Read, c_size>{m_storage};
-  }
-
-  auto to_writer() const noexcept
-    requires IsShared<P>
-  {
-    return lf_queue<T, Permissions::Write, c_size>{m_storage};
+    auto storage = std::move(m_storage);
+    return std::pair{lf_queue<T, Permissions::Write, c_size>{storage},
+                     lf_queue<T, Permissions::Read, c_size>{storage}};
   }
 
   auto size() const noexcept -> size_t {
@@ -122,9 +122,7 @@ public:
   }
 
   
-  constexpr auto getCapacity() -> size_t {
-    
-  }
+  auto getCapacity() const noexcept -> size_t { return m_storage->data.size(); }
 private:
   std::shared_ptr<storage_t> m_storage;
 };
