@@ -15,7 +15,7 @@ concept DurationLike =
     requires(T t) { std::chrono::duration_cast<std::chrono::nanoseconds>(t); };
 
 template <DurationLike Duration> struct consumer {
-  using lf_queue_read = lf_queue<MarketUpdate, Permissions::Read>;
+  using lf_queue_read = lf_queue<stamped_update, Permissions::Read>;
 
 public:
   consumer(lf_queue_read queue, Duration &&delay_per_update,
@@ -33,12 +33,14 @@ public:
         [token = m_stop_source.get_token(), queue = std::move(m_queue),
          sum = &sum,
          delay = m_delay_per_update, bench = m_bench, hist = &m_histogram,
+         kernel_hist = &m_kernel_histogram, dwell_hist = &m_dwell_histogram,
          dropped = &m_dropped, last_seq = &m_last_seq]() mutable {
-          auto market_update = MarketUpdate{};
+          auto stamped = stamped_update{};
 
           while (not token.stop_requested() || (bench && queue.size() != 0)) {
             if (bench) {
-              if (queue.pop(market_update)) {
+              if (queue.pop(stamped)) {
+                const auto &market_update = stamped.update;
                 // end-to-end: send stamp to pop time, includes queue dwell
                 auto recv_ns = static_cast<uint64_t>(
                     std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -49,6 +51,20 @@ public:
                         ? recv_ns - market_update.send_timestamp_ns
                         : 0;
                 hist->record(latency);
+                // stage split from the kernel stamp: send->kernel is wire
+                // plus kernel queueing, kernel->pop is reader wakeup plus
+                // SPSC dwell
+                if (stamped.kernel_recv_ns != 0) {
+                  kernel_hist->record(
+                      stamped.kernel_recv_ns >=
+                              market_update.send_timestamp_ns
+                          ? stamped.kernel_recv_ns -
+                                market_update.send_timestamp_ns
+                          : 0);
+                  dwell_hist->record(recv_ns >= stamped.kernel_recv_ns
+                                         ? recv_ns - stamped.kernel_recv_ns
+                                         : 0);
+                }
                 if (*last_seq != 0 &&
                     market_update.seq != *last_seq + 1) {
                   *dropped += market_update.seq - *last_seq - 1;
@@ -57,9 +73,9 @@ public:
               }
               continue;
             }
-            queue.pop(market_update);
+            queue.pop(stamped);
             // do some stuff with this
-            *sum += market_update.price;
+            *sum += stamped.update.price;
             auto target = std::chrono::steady_clock::now() + delay;
 
             while (std::chrono::steady_clock::now() < target) {
@@ -86,6 +102,8 @@ public:
       return;
     }
     m_histogram.finalize();
+    m_kernel_histogram.finalize();
+    m_dwell_histogram.finalize();
     auto elapsed_s = std::chrono::duration<double>(
                          std::chrono::steady_clock::now() - m_bench_start)
                          .count();
@@ -96,6 +114,14 @@ public:
     std::println("bench: latency ns p50 {} p99 {} max {} mean {}",
                  m_histogram.percentile(0.5), m_histogram.percentile(0.99),
                  m_histogram.max(), m_histogram.mean());
+    if (m_kernel_histogram.count() != 0) {
+      std::println("bench: send->kernel ns p50 {} p99 {}",
+                   m_kernel_histogram.percentile(0.5),
+                   m_kernel_histogram.percentile(0.99));
+      std::println("bench: kernel->pop ns p50 {} p99 {}",
+                   m_dwell_histogram.percentile(0.5),
+                   m_dwell_histogram.percentile(0.99));
+    }
     std::println("bench: {} dropped ({:.4f}%)", m_dropped,
                  total == 0 ? 0.0
                             : 100.0 * static_cast<double>(m_dropped) /
@@ -120,6 +146,8 @@ private:
   std::unique_ptr<std::jthread> m_consuming_thread;
   bool m_bench;
   latency_histogram m_histogram;
+  latency_histogram m_kernel_histogram;
+  latency_histogram m_dwell_histogram;
   uint64_t m_last_seq = 0;
   uint64_t m_dropped = 0;
   std::chrono::steady_clock::time_point m_bench_start;

@@ -31,7 +31,7 @@ struct diag {
   uint64_t num_dropped, num_received;
 };
 template <ReaderState T> struct reader {
-  using lf_queue_write = lf_queue<MarketUpdate, Permissions::Write>;
+  using lf_queue_write = lf_queue<stamped_update, Permissions::Write>;
   template <ReaderState> friend struct reader;
 
 private:
@@ -54,6 +54,14 @@ public:
       -> std::expected<reader<ReaderState::Reading>, std::error_code>
     requires(T == ReaderState::Initialized)
   {
+
+    // kernel receive stamps, so the bench can split send->kernel from
+    // queue dwell instead of reporting one conflated number
+    auto timestamp_option = 1;
+    if (setsockopt(socket.native_handle(), SOL_SOCKET, SO_TIMESTAMP,
+                   &timestamp_option, sizeof(timestamp_option)) == -1) {
+      return std::unexpected(std::error_code(errno, std::system_category()));
+    }
 
     // bind the udp socket
     auto res = socket.bind(port);
@@ -136,11 +144,18 @@ public:
               } else if (event.ident == socket.native_handle()) {
                 for (;;) {
                   auto sender_addr = sockaddr_in{};
-                  auto sender_len = socklen_t(sizeof(sender_addr));
+                  auto iov = iovec{buffer, sizeof(MarketUpdate)};
+                  alignas(cmsghdr) char control[CMSG_SPACE(sizeof(timeval))];
+                  auto msg = msghdr{};
+                  msg.msg_name = &sender_addr;
+                  msg.msg_namelen = sizeof(sender_addr);
+                  msg.msg_iov = &iov;
+                  msg.msg_iovlen = 1;
+                  msg.msg_control = control;
+                  msg.msg_controllen = sizeof(control);
 
-                  auto bytes_read = recvfrom(
-                      socket.native_handle(), buffer, sizeof(MarketUpdate), 0,
-                      reinterpret_cast<sockaddr *>(&sender_addr), &sender_len);
+                  auto bytes_read =
+                      recvmsg(socket.native_handle(), &msg, 0);
 
                   if (bytes_read > 0) {
                     const auto address = inet_ntoa(sender_addr.sin_addr);
@@ -149,13 +164,27 @@ public:
                     auto *market_update =
                         reinterpret_cast<MarketUpdate *>(&buffer);
 
+                    auto kernel_recv_ns = uint64_t{0};
+                    for (auto *cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr;
+                         cmsg = CMSG_NXTHDR(&msg, cmsg)) {
+                      if (cmsg->cmsg_level == SOL_SOCKET &&
+                          cmsg->cmsg_type == SCM_TIMESTAMP) {
+                        auto tv = timeval{};
+                        std::memcpy(&tv, CMSG_DATA(cmsg), sizeof(tv));
+                        kernel_recv_ns =
+                            static_cast<uint64_t>(tv.tv_sec) * 1'000'000'000 +
+                            static_cast<uint64_t>(tv.tv_usec) * 1'000;
+                      }
+                    }
+
                     if (market_update->seq != last_counter_seen + 1) {
                       diagnostics_copy->num_dropped.fetch_add(
                           1, std::memory_order_relaxed);
                     }
                     last_counter_seen = market_update->seq;
 
-                    if (not write_queue_copy.push(std::move(*market_update))) {
+                    if (not write_queue_copy.push(stamped_update{
+                            *market_update, kernel_recv_ns})) {
                       diagnostics_copy->num_dropped.fetch_add(
                           1, std::memory_order_relaxed);
                     }

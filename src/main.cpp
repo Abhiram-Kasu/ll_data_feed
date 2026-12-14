@@ -151,7 +151,7 @@ auto main(int argc, char **argv) -> int {
       };
     }
 
-    auto queue = lf_queue<MarketUpdate, Permissions::Shared>(LF_QUEUE_SIZE);
+    auto queue = lf_queue<stamped_update, Permissions::Shared>(LF_QUEUE_SIZE);
 
     auto [writer_queue, reader_queue] = std::move(queue).split();
     auto r = reader<ReaderState::Initialized>(
