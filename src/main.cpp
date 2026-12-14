@@ -22,7 +22,7 @@
 const char *multicast_ip = "239.255.0.1";
 constexpr uint16_t port = 12345;
 constexpr int num_listeners = 1;
-constexpr size_t LF_QUEUE_SIZE = 100;
+constexpr size_t LF_QUEUE_SIZE = 128;
 std::unique_ptr<publisher> global_pub;
 // Use a vector to hold multiple readers
 std::vector<std::unique_ptr<reader<ReaderState::Reading>>> readers;

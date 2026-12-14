@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <memory>
 #include <new>
@@ -18,12 +19,16 @@ template <Permissions P>
 concept IsShared = P == Permissions::Shared;
 
 // shared
+// capacity rounds up to a power of two; positions are monotonic counters
+// masked into the buffer, so full and empty never alias and every slot is
+// usable
 template <typename T, size_t c_size> struct lf_queue_storage {
   explicit lf_queue_storage(size_t capacity)
-      : data(capacity), read_pos(0), read_pos_cached(0), write_pos(0),
-        write_pos_cached(0) {}
+      : data(std::bit_ceil(capacity)), mask(data.size() - 1), read_pos(0),
+        read_pos_cached(0), write_pos(0), write_pos_cached(0) {}
 
   std::vector<T> data;
+  size_t mask;
 
   alignas(c_size) std::atomic<size_t> read_pos;
   alignas(c_size) size_t read_pos_cached;
@@ -62,18 +67,15 @@ public:
     auto &s = *m_storage;
 
     const auto curr = s.write_pos.load(std::memory_order_relaxed);
-    auto next = curr + 1;
-    if (next == s.data.size())
-      next = 0;
 
-    if (next == s.read_pos_cached) {
+    if (curr - s.read_pos_cached == s.data.size()) {
       s.read_pos_cached = s.read_pos.load(std::memory_order_acquire);
-      if (next == s.read_pos_cached)
+      if (curr - s.read_pos_cached == s.data.size())
         return false;
     }
 
-    s.data[curr] = std::forward<T>(item);
-    s.write_pos.store(next, std::memory_order_release);
+    s.data[curr & s.mask] = std::forward<T>(item);
+    s.write_pos.store(curr + 1, std::memory_order_release);
     return true;
   }
 
@@ -90,13 +92,8 @@ public:
         return false;
     }
 
-    item = std::move(s.data[curr]);
-
-    auto next = curr + 1;
-    if (next == s.data.size())
-      next = 0;
-
-    s.read_pos.store(next, std::memory_order_release);
+    item = std::move(s.data[curr & s.mask]);
+    s.read_pos.store(curr + 1, std::memory_order_release);
     return true;
   }
 
@@ -116,13 +113,11 @@ public:
     const auto w = s.write_pos.load(std::memory_order_acquire);
     const auto r = s.read_pos.load(std::memory_order_acquire);
 
-    if (w >= r)
-      return w - r;
-    return s.data.size() - (r - w);
+    return w - r;
   }
 
-  
   auto getCapacity() const noexcept -> size_t { return m_storage->data.size(); }
+
 private:
   std::shared_ptr<storage_t> m_storage;
 };
