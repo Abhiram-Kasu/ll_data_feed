@@ -97,7 +97,9 @@ public:
            nullptr);
     // apply changes to our kqueue
     if (kevent(kq, event, 2, NULL, 0, NULL) == -1) {
-      return std::unexpected(std::error_code(errno, std::system_category()));
+      auto ec = std::error_code(errno, std::system_category());
+      close(kq);
+      return std::unexpected(ec);
     }
 
     auto diagnostics_copy = auto(this->diagnostics);
@@ -127,13 +129,18 @@ public:
               break;
             }
             const auto num_events =
-                size_t(kevent(kq, NULL, 0, event_list, MAX_NUM_EVENTS, NULL));
+                kevent(kq, NULL, 0, event_list, MAX_NUM_EVENTS, NULL);
             if (num_events == -1) {
-              // failed to wait
+              if (errno == EINTR) {
+                continue;
+              }
+              std::println(stderr, "kevent wait failed: {}",
+                           std::strerror(errno));
               break;
             }
 
-            for (auto &event : std::span{event_list, num_events}) {
+            for (auto &event :
+                 std::span{event_list, static_cast<size_t>(num_events)}) {
 
               if (event.ident == WAKEUP_EVENT_ID) {
                 // We were woken up by the stop_callback.
