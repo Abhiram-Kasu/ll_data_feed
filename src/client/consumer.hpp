@@ -34,6 +34,8 @@ public:
          sum = &sum,
          delay = m_delay_per_update, bench = m_bench, hist = &m_histogram,
          kernel_hist = &m_kernel_histogram, dwell_hist = &m_dwell_histogram,
+         missing_stamps = &m_missing_stamps,
+         clamped_stages = &m_clamped_stages,
          dropped = &m_dropped, last_seq = &m_last_seq]() mutable {
           auto stamped = stamped_update{};
 
@@ -53,14 +55,25 @@ public:
                 hist->record(latency);
                 // stage split from the kernel stamp: send->kernel is wire
                 // plus kernel queueing, kernel->pop is reader wakeup plus
-                // SPSC dwell
-                if (stamped.kernel_recv_ns != 0) {
+                // SPSC dwell. Missing stamps and clock skew are counted,
+                // not silently dropped or clamped, so the stage p50s
+                // cannot flatter invisibly
+                if (stamped.kernel_recv_ns == 0) {
+                  (*missing_stamps)++;
+                } else {
+                  if (stamped.kernel_recv_ns <
+                      market_update.send_timestamp_ns) {
+                    (*clamped_stages)++;
+                  }
                   kernel_hist->record(
                       stamped.kernel_recv_ns >=
                               market_update.send_timestamp_ns
                           ? stamped.kernel_recv_ns -
                                 market_update.send_timestamp_ns
                           : 0);
+                  if (recv_ns < stamped.kernel_recv_ns) {
+                    (*clamped_stages)++;
+                  }
                   dwell_hist->record(recv_ns >= stamped.kernel_recv_ns
                                          ? recv_ns - stamped.kernel_recv_ns
                                          : 0);
@@ -122,6 +135,11 @@ public:
                    m_dwell_histogram.percentile(0.5),
                    m_dwell_histogram.percentile(0.99));
     }
+    if (m_missing_stamps != 0 || m_clamped_stages != 0) {
+      std::println("bench: {} missing kernel stamps, {} clamped stage "
+                   "samples (clock skew)",
+                   m_missing_stamps, m_clamped_stages);
+    }
     std::println("bench: {} dropped ({:.4f}%)", m_dropped,
                  total == 0 ? 0.0
                             : 100.0 * static_cast<double>(m_dropped) /
@@ -148,6 +166,8 @@ private:
   latency_histogram m_histogram;
   latency_histogram m_kernel_histogram;
   latency_histogram m_dwell_histogram;
+  uint64_t m_missing_stamps = 0;
+  uint64_t m_clamped_stages = 0;
   uint64_t m_last_seq = 0;
   uint64_t m_dropped = 0;
   std::chrono::steady_clock::time_point m_bench_start;
