@@ -110,10 +110,13 @@ public:
   auto size() const noexcept -> size_t {
     auto &s = *m_storage;
 
-    const auto w = s.write_pos.load(std::memory_order_acquire);
+    // read first: positions are monotonic and write >= read always, so
+    // loading read before write can only overestimate, never underflow
     const auto r = s.read_pos.load(std::memory_order_acquire);
+    const auto w = s.write_pos.load(std::memory_order_acquire);
 
-    return w - r;
+    const auto n = w - r;
+    return n <= s.data.size() ? n : s.data.size();
   }
 
   auto getCapacity() const noexcept -> size_t { return m_storage->data.size(); }
