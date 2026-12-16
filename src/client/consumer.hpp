@@ -24,19 +24,27 @@ public:
         m_delay_per_update(std::forward<Duration>(delay_per_update)),
         m_bench(bench) {}
 
+  // thread lambda captures member addresses, so the consumer cannot move
+  consumer(const consumer &) = delete;
+  consumer &operator=(const consumer &) = delete;
+  consumer(consumer &&) = delete;
+  consumer &operator=(consumer &&) = delete;
+
+  ~consumer() { stop_consuming(); }
+
   auto start_consuming() -> void {
     if (m_bench) {
       m_bench_start = std::chrono::steady_clock::now();
     }
 
     m_consuming_thread = std::make_unique<std::jthread>(
-        [token = m_stop_source.get_token(), queue = std::move(m_queue),
-         sum = &sum,
+        [queue = std::move(m_queue), sum = &sum,
          delay = m_delay_per_update, bench = m_bench, hist = &m_histogram,
          kernel_hist = &m_kernel_histogram, dwell_hist = &m_dwell_histogram,
          missing_stamps = &m_missing_stamps,
          clamped_stages = &m_clamped_stages,
-         dropped = &m_dropped, last_seq = &m_last_seq]() mutable {
+         dropped = &m_dropped,
+         last_seq = &m_last_seq](std::stop_token token) mutable {
           auto stamped = stamped_update{};
 
           while (not token.stop_requested() || (bench && queue.size() != 0)) {
@@ -105,8 +113,10 @@ public:
   }
 
   auto stop_consuming() noexcept -> void {
-    m_stop_source.request_stop();
-    m_consuming_thread->join();
+    if (m_consuming_thread && m_consuming_thread->joinable()) {
+      m_consuming_thread->request_stop();
+      m_consuming_thread->join();
+    }
   }
 
   // no-op unless constructed with bench = true; call after stop_consuming
@@ -160,7 +170,6 @@ private:
   }
   lf_queue_read m_queue;
   Duration m_delay_per_update;
-  std::stop_source m_stop_source;
   std::unique_ptr<std::jthread> m_consuming_thread;
   bool m_bench;
   latency_histogram m_histogram;
