@@ -46,16 +46,21 @@ public:
          dropped = &m_dropped,
          last_seq = &m_last_seq](std::stop_token token) mutable {
           auto stamped = stamped_update{};
+          stamped_update batch[64];
 
           while (not token.stop_requested() || (bench && queue.size() != 0)) {
             if (bench) {
-              if (queue.pop(stamped)) {
+              // drain what's there in one batch; recv_ns is the batch pop
+              // time, shared by its messages
+              const auto n = queue.pop_batch(batch);
+              // end-to-end: send stamp to pop time, includes queue dwell
+              auto recv_ns = static_cast<uint64_t>(
+                  std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::system_clock::now().time_since_epoch())
+                      .count());
+              for (auto i = 0uz; i < n; ++i) {
+                const auto &stamped = batch[i];
                 const auto &market_update = stamped.update;
-                // end-to-end: send stamp to pop time, includes queue dwell
-                auto recv_ns = static_cast<uint64_t>(
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        std::chrono::system_clock::now().time_since_epoch())
-                        .count());
                 auto latency =
                     recv_ns >= market_update.send_timestamp_ns
                         ? recv_ns - market_update.send_timestamp_ns

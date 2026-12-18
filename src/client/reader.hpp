@@ -149,6 +149,23 @@ public:
                 std::println("Received close request from kq");
                 continue;
               } else if (event.ident == socket.native_handle()) {
+                // packets still arrive one recvmsg at a time, but a drain
+                // usually finds several queued; stage them and publish
+                // with one release store per batch instead of per packet
+                stamped_update batch[64];
+                auto staged = 0uz;
+                auto flush = [&] {
+                  if (staged == 0) {
+                    return;
+                  }
+                  auto pushed = write_queue_copy.push_batch(
+                      std::span{batch, staged});
+                  if (pushed < staged) {
+                    diagnostics_copy->num_dropped.fetch_add(
+                        staged - pushed, std::memory_order_relaxed);
+                  }
+                  staged = 0;
+                };
                 for (;;) {
                   auto sender_addr = sockaddr_in{};
                   auto iov = iovec{buffer, sizeof(MarketUpdate)};
@@ -190,10 +207,10 @@ public:
                     }
                     last_counter_seen = market_update->seq;
 
-                    if (not write_queue_copy.push(stamped_update{
-                            *market_update, kernel_recv_ns})) {
-                      diagnostics_copy->num_dropped.fetch_add(
-                          1, std::memory_order_relaxed);
+                    batch[staged++] =
+                        stamped_update{*market_update, kernel_recv_ns};
+                    if (staged == std::size(batch)) {
+                      flush();
                     }
                     diagnostics_copy->num_received.fetch_add(
                         1, std::memory_order_relaxed);
@@ -209,6 +226,7 @@ public:
                     break;
                   }
                 }
+                flush();
               }
             }
           }

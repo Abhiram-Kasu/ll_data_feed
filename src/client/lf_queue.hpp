@@ -1,9 +1,11 @@
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cstddef>
 #include <memory>
 #include <new>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -79,6 +81,31 @@ public:
     return true;
   }
 
+  // Moves up to items.size() into the ring, returns how many fit; one
+  // release store publishes the whole batch. Never blocks, partial at full
+  auto push_batch(std::span<T> items) -> size_t
+    requires(not IsReader<P>)
+  {
+    auto &s = *m_storage;
+
+    const auto curr = s.write_pos.load(std::memory_order_relaxed);
+
+    auto free_slots = s.data.size() - (curr - s.read_pos_cached);
+    if (free_slots < items.size()) {
+      s.read_pos_cached = s.read_pos.load(std::memory_order_acquire);
+      free_slots = s.data.size() - (curr - s.read_pos_cached);
+    }
+
+    const auto n = std::min(free_slots, items.size());
+    for (auto i = 0uz; i < n; ++i) {
+      s.data[(curr + i) & s.mask] = std::move(items[i]);
+    }
+    if (n != 0) {
+      s.write_pos.store(curr + n, std::memory_order_release);
+    }
+    return n;
+  }
+
   auto pop(T &item) -> bool
     requires(not IsWriter<P>)
   {
@@ -95,6 +122,31 @@ public:
     item = std::move(s.data[curr & s.mask]);
     s.read_pos.store(curr + 1, std::memory_order_release);
     return true;
+  }
+
+  // Moves up to out.size() out of the ring, returns how many were there;
+  // one release store frees the whole batch. Never blocks, partial at empty
+  auto pop_batch(std::span<T> out) -> size_t
+    requires(not IsWriter<P>)
+  {
+    auto &s = *m_storage;
+
+    const auto curr = s.read_pos.load(std::memory_order_relaxed);
+
+    auto available = s.write_pos_cached - curr;
+    if (available < out.size()) {
+      s.write_pos_cached = s.write_pos.load(std::memory_order_acquire);
+      available = s.write_pos_cached - curr;
+    }
+
+    const auto n = std::min(available, out.size());
+    for (auto i = 0uz; i < n; ++i) {
+      out[i] = std::move(s.data[(curr + i) & s.mask]);
+    }
+    if (n != 0) {
+      s.read_pos.store(curr + n, std::memory_order_release);
+    }
+    return n;
   }
 
   // One-shot: consumes the shared queue and hands out the single writer
