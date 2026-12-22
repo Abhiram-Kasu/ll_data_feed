@@ -154,15 +154,26 @@ public:
                 // with one release store per batch instead of per packet
                 stamped_update batch[64];
                 auto staged = 0uz;
+                // diagnostics accumulate locally and publish once per
+                // flush, not one atomic RMW per packet
+                auto received = 0uz;
+                auto dropped = 0uz;
                 auto flush = [&] {
                   if (staged == 0) {
                     return;
                   }
                   auto pushed = write_queue_copy.push_batch(
                       std::span{batch, staged});
-                  if (pushed < staged) {
+                  dropped += staged - pushed;
+                  if (received != 0) {
+                    diagnostics_copy->num_received.fetch_add(
+                        received, std::memory_order_relaxed);
+                    received = 0;
+                  }
+                  if (dropped != 0) {
                     diagnostics_copy->num_dropped.fetch_add(
-                        staged - pushed, std::memory_order_relaxed);
+                        dropped, std::memory_order_relaxed);
+                    dropped = 0;
                   }
                   staged = 0;
                 };
@@ -202,18 +213,16 @@ public:
                     }
 
                     if (market_update->seq != last_counter_seen + 1) {
-                      diagnostics_copy->num_dropped.fetch_add(
-                          1, std::memory_order_relaxed);
+                      ++dropped;
                     }
                     last_counter_seen = market_update->seq;
 
                     batch[staged++] =
                         stamped_update{*market_update, kernel_recv_ns};
+                    ++received;
                     if (staged == std::size(batch)) {
                       flush();
                     }
-                    diagnostics_copy->num_received.fetch_add(
-                        1, std::memory_order_relaxed);
 
                   } else {
                     if (bytes_read < 0 && errno != EAGAIN &&
