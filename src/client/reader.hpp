@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <netinet/in.h>
+#include <optional>
 #include <print>
 #include <ranges>
 #include <stop_token>
@@ -108,14 +109,18 @@ public:
         [socket = std::move(socket), kq, diagnostics_copy,
          write_queue_copy =
              std::move(write_queue)](const std::stop_token &stoken) mutable {
-          // setup callback for stopping
-          std::stop_callback stop_cb(stoken, [kq]() {
+          // setup callback for stopping; optional so it can be destroyed
+          // before close(kq) below, since its destructor unregisters the
+          // callback and waits out one already running
+          auto wakeup = [kq]() {
             std::println("Sending Wakeup Event");
             struct kevent trigger_ev;
             EV_SET(&trigger_ev, WAKEUP_EVENT_ID, EVFILT_USER, 0, NOTE_TRIGGER,
                    0, nullptr);
             kevent(kq, &trigger_ev, 1, nullptr, 0, nullptr);
-          });
+          };
+          std::optional<std::stop_callback<decltype(wakeup)>> stop_cb;
+          stop_cb.emplace(stoken, wakeup);
 
           struct kevent event_list[MAX_NUM_EVENTS];
           uint8_t buffer[sizeof(MarketUpdate)];
@@ -239,6 +244,9 @@ public:
               }
             }
           }
+          // destroy the callback before closing: after a self-exit, a
+          // late stop_reading() must not trigger kevent on a closed fd
+          stop_cb.reset();
           std::println("Closing kq");
           close(kq);
         });
