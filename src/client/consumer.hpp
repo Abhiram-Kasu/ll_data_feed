@@ -1,4 +1,5 @@
 #pragma once
+#include "common/qos.hpp"
 #include "common/types.hpp"
 #include "latency.hpp"
 #include "lf_queue.hpp"
@@ -45,6 +46,7 @@ public:
          clamped_stages = &m_clamped_stages,
          dropped = &m_dropped,
          last_seq = &m_last_seq](std::stop_token token) mutable {
+          set_user_interactive_qos();
           auto stamped = stamped_update{};
           stamped_update batch[64];
 

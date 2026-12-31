@@ -1,4 +1,5 @@
 #include "client/lf_queue.hpp"
+#include "common/qos.hpp"
 #include "common/types.hpp"
 #include "network/udp_socket.hpp"
 #include <algorithm>
@@ -109,6 +110,7 @@ public:
         [socket = std::move(socket), kq, diagnostics_copy,
          write_queue_copy =
              std::move(write_queue)](const std::stop_token &stoken) mutable {
+          set_user_interactive_qos();
           // setup callback for stopping; optional so it can be destroyed
           // before close(kq) below, since its destructor unregisters the
           // callback and waits out one already running

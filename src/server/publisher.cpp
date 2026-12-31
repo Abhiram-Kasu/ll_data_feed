@@ -1,4 +1,5 @@
 #include "publisher.hpp"
+#include "common/qos.hpp"
 #include "common/types.hpp"
 #include <atomic>
 #include <chrono>
@@ -7,6 +8,7 @@
 
 auto publisher::start(const volatile std::sig_atomic_t &interrupt_requested)
     -> void {
+  set_user_interactive_qos();
 
   // (1 second in nanoseconds * m_burst_size) / rate
   const uint64_t burst_interval_ns =
